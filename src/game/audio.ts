@@ -258,13 +258,14 @@ export class SoundEngine {
         const t = i / length;
         const env = Math.pow(1 - t, decay);
         // Gentle low-pass smoothing for warm stone acoustics instead of harsh hiss
-        lp = lp * 0.56 + (Math.random() * 2 - 1) * 0.44;
-        data[i] = lp * env * 0.65;
+        lp = lp * 0.62 + (Math.random() * 2 - 1) * 0.38;
+        data[i] = lp * env * 0.36;
       }
       taps.forEach((tapSec, idx) => {
         const offset = Math.floor((tapSec + ch * 0.009) * ctx.sampleRate);
         if (offset < length) {
-          data[offset] += (0.42 / (idx + 1)) * (ch === 0 ? 1 : -0.9);
+          // Keep early reflections in phase so mono phone speakers retain their body.
+          data[offset] += (0.22 / (idx + 1)) * (ch === 0 ? 1 : 0.92);
         }
       });
     }
