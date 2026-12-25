@@ -1,0 +1,70 @@
+@import "tailwindcss";
+
+@layer base {
+  html,
+  body,
+  #root {
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    overscroll-behavior: none;
+    touch-action: none;
+    font-family: 'Chakra Petch', system-ui, -apple-system, sans-serif;
+    background-color: #0e1522;
+    color: #f5efe2;
+  }
+}
+
+.font-display {
+  font-family: 'Barlow Condensed', system-ui, sans-serif;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.hud-text-stroke {
+  paint-order: stroke fill;
+  -webkit-text-stroke: 3px rgba(10, 16, 26, 0.72);
+  text-shadow: 0 2px 10px rgba(8, 12, 20, 0.55);
+}
+
+.hud-label-shadow {
+  text-shadow: 0 1px 4px rgba(8, 12, 20, 0.78);
+}
+
+@keyframes sunbreak-fade-up {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 12px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.anim-fade-up {
+  animation: sunbreak-fade-up 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes toast-pop {
+  0% {
+    opacity: 0;
+    transform: translate3d(-50%, 8px, 0) scale(0.92);
+  }
+  18% {
+    opacity: 1;
+    transform: translate3d(-50%, 0, 0) scale(1.04);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(-50%, -18px, 0) scale(1);
+  }
+}
+
+.anim-toast-pop {
+  animation: toast-pop 900ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}

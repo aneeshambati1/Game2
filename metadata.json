@@ -1,0 +1,6 @@
+{
+  "name": "SUNBREAK",
+  "description": "High-speed 3D solar interceptor combat runner across sunlit basalt canyons, mirror seas, and twilight spires.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
