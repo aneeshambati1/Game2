@@ -42,6 +42,13 @@ export class SoundEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
   private masterFilter: BiquadFilterNode | null = null;
+  private sfxBus: GainNode | null = null;
+  private worldBus: GainNode | null = null;
+  private musicBus: GainNode | null = null;
+  private padFilter: BiquadFilterNode | null = null;
+  private padGain: GainNode | null = null;
+  private padVoices: OscillatorNode[] = [];
+  private padChordIndex = -1;
   private reverbNode: ConvolverNode | null = null;
   private reverbGain: GainNode | null = null;
 
@@ -82,33 +89,71 @@ export class SoundEngine {
 
     this.ctx = new AudioCtx();
 
-    // Master chain: soft glue compressor -> gentle high-cut anti-fatigue filter -> output
+    // Separate buses prevent engine, score music and effects from masking one another.
     const comp = this.ctx.createDynamicsCompressor();
-    comp.threshold.value = -14;
-    comp.knee.value = 18;
-    comp.ratio.value = 4;
-    comp.attack.value = 0.004;
-    comp.release.value = 0.18;
+    comp.threshold.value = -20;
+    comp.knee.value = 12;
+    comp.ratio.value = 3.2;
+    comp.attack.value = 0.008;
+    comp.release.value = 0.24;
+
+    const limiter = this.ctx.createDynamicsCompressor();
+    limiter.threshold.value = -3;
+    limiter.knee.value = 0;
+    limiter.ratio.value = 18;
+    limiter.attack.value = 0.003;
+    limiter.release.value = 0.12;
 
     this.masterFilter = this.ctx.createBiquadFilter();
     this.masterFilter.type = 'lowpass';
-    this.masterFilter.frequency.value = 13800;
-    this.masterFilter.Q.value = 0.5;
+    this.masterFilter.frequency.value = 16500;
+    this.masterFilter.Q.value = 0.45;
 
     this.masterGain = this.ctx.createGain();
-    this.masterGain.gain.value = this.muted ? 0 : 0.48;
+    this.masterGain.gain.value = this.muted ? 0 : 0.82;
+    this.sfxBus = this.ctx.createGain();
+    this.sfxBus.gain.value = 0.36;
+    this.worldBus = this.ctx.createGain();
+    this.worldBus.gain.value = 0.42;
+    this.musicBus = this.ctx.createGain();
+    this.musicBus.gain.value = 0.38;
 
+    this.sfxBus.connect(this.masterGain);
+    this.worldBus.connect(this.masterGain);
+    this.musicBus.connect(this.masterGain);
     this.masterGain.connect(this.masterFilter);
     this.masterFilter.connect(comp);
-    comp.connect(this.ctx.destination);
+    comp.connect(limiter);
+    limiter.connect(this.ctx.destination);
 
-    // Algorithmic canyon reverb impulse response (stereo, warm early reflections + stone tail)
+    // A shorter, darker reflection keeps the canyon present without smearing every cue.
     this.reverbNode = this.ctx.createConvolver();
-    this.reverbNode.buffer = this.buildCanyonImpulse(1.55, 2.7);
+    this.reverbNode.buffer = this.buildCanyonImpulse(1.05, 3.6);
     this.reverbGain = this.ctx.createGain();
-    this.reverbGain.gain.value = 0.24;
+    this.reverbGain.gain.value = 0.12;
     this.reverbNode.connect(this.reverbGain);
-    this.reverbGain.connect(this.masterGain);
+    this.reverbGain.connect(this.sfxBus);
+
+    // Four sine voices create a soft evolving harmonic bed behind the flight.
+    this.padFilter = this.ctx.createBiquadFilter();
+    this.padFilter.type = 'lowpass';
+    this.padFilter.frequency.value = 1050;
+    this.padFilter.Q.value = 0.45;
+    this.padGain = this.ctx.createGain();
+    this.padGain.gain.value = 0;
+    this.padFilter.connect(this.padGain);
+    this.padGain.connect(this.musicBus);
+    for (const frequency of [130.81, 196, 246.94, 329.63]) {
+      const osc = this.ctx.createOscillator();
+      const voice = this.ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.value = frequency;
+      voice.gain.value = 0.16;
+      osc.connect(voice);
+      voice.connect(this.padFilter);
+      osc.start();
+      this.padVoices.push(osc);
+    }
 
     // White noise buffer for crisp transients & explosions
     const wLen = Math.floor(this.ctx.sampleRate * 1.4);
@@ -147,11 +192,11 @@ export class SoundEngine {
     this.engineOsc.frequency.value = 66;
 
     this.engineHarm = this.ctx.createOscillator();
-    this.engineHarm.type = 'sawtooth';
+    this.engineHarm.type = 'triangle';
     this.engineHarm.frequency.value = 99; // perfect fifth shimmer
 
     const harmGain = this.ctx.createGain();
-    harmGain.gain.value = 0.18;
+    harmGain.gain.value = 0.105;
 
     this.engineSub = this.ctx.createOscillator();
     this.engineSub.type = 'sine';
@@ -160,7 +205,7 @@ export class SoundEngine {
     this.engineFilter = this.ctx.createBiquadFilter();
     this.engineFilter.type = 'lowpass';
     this.engineFilter.frequency.value = 240;
-    this.engineFilter.Q.value = 1.2;
+    this.engineFilter.Q.value = 0.72;
 
     this.engineGain = this.ctx.createGain();
     this.engineGain.gain.value = 0.0;
@@ -170,7 +215,7 @@ export class SoundEngine {
     harmGain.connect(this.engineFilter);
     this.engineSub.connect(this.engineFilter);
     this.engineFilter.connect(this.engineGain);
-    this.engineGain.connect(this.masterGain);
+    this.engineGain.connect(this.worldBus ?? this.masterGain);
 
     this.engineOsc.start();
     this.engineHarm.start();
@@ -191,7 +236,7 @@ export class SoundEngine {
 
     this.windSource.connect(this.windFilter);
     this.windFilter.connect(this.windGain);
-    this.windGain.connect(this.masterGain);
+    this.windGain.connect(this.worldBus ?? this.masterGain);
     this.windSource.start();
 
     // Start subtle 118 BPM kinetic flow pulse scheduler (~254ms eighth-note tick)
@@ -235,7 +280,7 @@ export class SoundEngine {
       source.connect(panner);
       tail = panner;
     }
-    tail.connect(this.masterGain);
+    tail.connect(this.sfxBus ?? this.masterGain);
     if (this.reverbNode && reverbAmount > 0.005) {
       const send = this.ctx.createGain();
       send.gain.value = reverbAmount;
@@ -250,20 +295,36 @@ export class SoundEngine {
       return;
     }
     const now = this.ctx.currentTime;
-    const step = this.pulseStep++ % 8;
+    const absoluteStep = this.pulseStep++;
+    const step = absoluteStep % 8;
+    const progression = [
+      [130.81, 196, 246.94, 329.63], // Cmaj7
+      [110, 164.81, 196, 261.63], // Am7
+      [87.31, 130.81, 164.81, 220], // Fmaj7
+      [98, 146.83, 196, 246.94], // G6
+    ] as const;
+    if (absoluteStep % 16 === 0) {
+      const chordIndex = Math.floor(absoluteStep / 16) % progression.length;
+      if (chordIndex !== this.padChordIndex) {
+        this.padChordIndex = chordIndex;
+        progression[chordIndex].forEach((frequency, index) => {
+          this.padVoices[index]?.frequency.setTargetAtTime(frequency, now, 0.7);
+        });
+      }
+    }
 
     // Gentle heartbeat sub-kick on beats 0 & 4 (triggers grounded rhythmic momentum)
     if (step === 0 || step === 4) {
       const kick = this.ctx.createOscillator();
       const kGain = this.ctx.createGain();
       kick.type = 'sine';
-      const baseVol = this.isOverdrive || this.isFever ? 0.075 : 0.044;
+      const baseVol = this.isOverdrive || this.isFever ? 0.038 : 0.024;
       kick.frequency.setValueAtTime(step === 0 ? 78 : 72, now);
       kick.frequency.exponentialRampToValueAtTime(34, now + 0.14);
       kGain.gain.setValueAtTime(baseVol, now);
       kGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.19);
       kick.connect(kGain);
-      kGain.connect(this.masterGain);
+      kGain.connect(this.musicBus ?? this.masterGain);
       kick.start(now);
       kick.stop(now + 0.21);
     }
@@ -278,12 +339,13 @@ export class SoundEngine {
       const g = this.ctx.createGain();
       osc.type = 'triangle';
       osc.frequency.setValueAtTime(freq, now);
-      const vol = this.isOverdrive ? 0.032 : this.isFever ? 0.028 : 0.014;
+      const vol = this.isOverdrive ? 0.019 : this.isFever ? 0.016 : 0.008;
       g.gain.setValueAtTime(0.0001, now);
       g.gain.linearRampToValueAtTime(vol, now + 0.018);
       g.gain.exponentialRampToValueAtTime(0.0006, now + 0.24);
       osc.connect(g);
-      this.routeOut(g, step % 4 === 1 ? -0.35 : 0.35, 0.36);
+      if (this.musicBus) g.connect(this.musicBus);
+      else this.routeOut(g, step % 4 === 1 ? -0.25 : 0.25, 0.12);
       osc.start(now);
       osc.stop(now + 0.26);
     }
@@ -292,7 +354,7 @@ export class SoundEngine {
   public setMuted(mute: boolean): void {
     this.muted = mute;
     if (this.masterGain && this.ctx) {
-      this.masterGain.gain.setTargetAtTime(mute ? 0 : 0.48, this.ctx.currentTime, 0.04);
+      this.masterGain.gain.setTargetAtTime(mute ? 0 : 0.82, this.ctx.currentTime, 0.06);
     }
   }
 
@@ -309,10 +371,11 @@ export class SoundEngine {
     if (!this.ctx || !this.engineGain || !this.engineOsc || !this.engineHarm || !this.engineSub) return;
     const now = this.ctx.currentTime;
 
-    const targetGain = active && !this.muted ? (overdrive ? 0.145 : 0.082 + speedNorm * 0.028) : 0.0;
+    const targetGain = active && !this.muted ? (overdrive ? 0.092 : 0.052 + speedNorm * 0.018) : 0.0;
     const baseFreq = 56 + speedNorm * 58 + (overdrive ? 44 : 0) + (fever ? 8 : 0);
 
-    this.engineGain.gain.setTargetAtTime(targetGain, now, 0.09);
+    this.engineGain.gain.setTargetAtTime(targetGain, now, 0.14);
+    this.padGain?.gain.setTargetAtTime(active && !this.muted ? (overdrive ? 0.15 : 0.105) : 0, now, 0.8);
     this.engineOsc.frequency.setTargetAtTime(baseFreq, now, 0.09);
     this.engineHarm.frequency.setTargetAtTime(baseFreq * 1.5, now, 0.09); // smooth fifth jet hum
     this.engineSub.frequency.setTargetAtTime(baseFreq * 0.5, now, 0.09);
@@ -323,7 +386,7 @@ export class SoundEngine {
     }
 
     if (this.windGain && this.windFilter) {
-      const windTarget = active && !this.muted ? (overdrive ? 0.14 : 0.028 + speedNorm * 0.055) : 0.0;
+      const windTarget = active && !this.muted ? (overdrive ? 0.062 : 0.016 + speedNorm * 0.028) : 0.0;
       const windFreq = overdrive ? 1480 : 320 + speedNorm * 720;
       this.windGain.gain.setTargetAtTime(windTarget, now, 0.12);
       this.windFilter.frequency.setTargetAtTime(windFreq, now, 0.12);
@@ -345,7 +408,7 @@ export class SoundEngine {
       hp.type = 'highpass';
       hp.frequency.value = 2800;
       const sGain = this.ctx.createGain();
-      sGain.gain.setValueAtTime(0.065, now);
+      sGain.gain.setValueAtTime(0.022, now);
       sGain.gain.exponentialRampToValueAtTime(0.001, now + 0.022);
       snap.connect(hp);
       hp.connect(sGain);
@@ -359,19 +422,19 @@ export class SoundEngine {
     detunes.forEach((d) => {
       if (!this.ctx) return;
       const osc = this.ctx.createOscillator();
-      osc.type = 'sawtooth';
-      osc.frequency.setValueAtTime((heavy ? 1120 : 980) * jitter * (1 + d), now);
-      osc.frequency.exponentialRampToValueAtTime((heavy ? 145 : 168) * jitter, now + 0.105);
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime((heavy ? 690 : 560) * jitter * (1 + d), now);
+      osc.frequency.exponentialRampToValueAtTime((heavy ? 170 : 185) * jitter, now + 0.14);
 
       const filter = this.ctx.createBiquadFilter();
       filter.type = 'bandpass';
-      filter.frequency.setValueAtTime(2200, now);
-      filter.frequency.exponentialRampToValueAtTime(760, now + 0.095);
-      filter.Q.value = 1.1;
+      filter.frequency.setValueAtTime(1450, now);
+      filter.frequency.exponentialRampToValueAtTime(520, now + 0.13);
+      filter.Q.value = 0.72;
 
       const g = this.ctx.createGain();
-      g.gain.setValueAtTime(heavy ? 0.072 : 0.068, now);
-      g.gain.exponentialRampToValueAtTime(0.001, now + 0.115);
+      g.gain.setValueAtTime(heavy ? 0.041 : 0.035, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
 
       osc.connect(filter);
       filter.connect(g);
@@ -383,10 +446,10 @@ export class SoundEngine {
     // 3. Visceral low-end sub punch
     const sub = this.ctx.createOscillator();
     sub.type = 'sine';
-    sub.frequency.setValueAtTime(heavy ? 148 : 128, now);
-    sub.frequency.exponentialRampToValueAtTime(42, now + 0.075);
+    sub.frequency.setValueAtTime(heavy ? 112 : 96, now);
+    sub.frequency.exponentialRampToValueAtTime(38, now + 0.095);
     const subG = this.ctx.createGain();
-    subG.gain.setValueAtTime(heavy ? 0.16 : 0.11, now);
+    subG.gain.setValueAtTime(heavy ? 0.085 : 0.065, now);
     subG.gain.exponentialRampToValueAtTime(0.001, now + 0.085);
     sub.connect(subG);
     this.routeOut(subG, panX * 0.4, 0);
@@ -407,7 +470,7 @@ export class SoundEngine {
     sub.type = 'sine';
     sub.frequency.setValueAtTime(115, now);
     sub.frequency.exponentialRampToValueAtTime(42, now + 0.22);
-    sg.gain.setValueAtTime(0.2, now);
+    sg.gain.setValueAtTime(0.105, now);
     sg.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
     sub.connect(sg);
     this.routeOut(sg, 0, 0.08);
@@ -426,7 +489,7 @@ export class SoundEngine {
       bp.frequency.exponentialRampToValueAtTime(480, now + 0.28);
       const ag = this.ctx.createGain();
       ag.gain.setValueAtTime(0.001, now);
-      ag.gain.linearRampToValueAtTime(0.16, now + 0.05);
+      ag.gain.linearRampToValueAtTime(0.095, now + 0.05);
       ag.gain.exponentialRampToValueAtTime(0.001, now + 0.3);
       air.connect(bp);
       bp.connect(ag);
@@ -444,7 +507,7 @@ export class SoundEngine {
       const t0 = now + i * 0.036;
       osc.frequency.setValueAtTime(freq, t0);
       gain.gain.setValueAtTime(0.0001, t0);
-      gain.gain.linearRampToValueAtTime(0.16 / (i + 1), t0 + 0.014);
+      gain.gain.linearRampToValueAtTime(0.105 / (i + 1), t0 + 0.014);
       gain.gain.exponentialRampToValueAtTime(0.0008, t0 + 0.5);
       osc.connect(gain);
       this.routeOut(gain, panX * 0.5 + (i - 1) * 0.22, 0.34);
@@ -466,7 +529,7 @@ export class SoundEngine {
     osc.frequency.exponentialRampToValueAtTime(1567.98, now + 0.14); // G6
     osc2.frequency.setValueAtTime(880, now);
     osc2.frequency.exponentialRampToValueAtTime(2093, now + 0.14);
-    gain.gain.setValueAtTime(0.13, now);
+    gain.gain.setValueAtTime(0.075, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
     osc.connect(gain);
     osc2.connect(gain);
@@ -492,7 +555,7 @@ export class SoundEngine {
       bp.frequency.setValueAtTime(heavy ? 1800 : 2200, now);
       bp.Q.value = 0.8;
       const cg = this.ctx.createGain();
-      cg.gain.setValueAtTime(heavy ? 0.22 : 0.15, now);
+      cg.gain.setValueAtTime(heavy ? 0.12 : 0.085, now);
       cg.gain.exponentialRampToValueAtTime(0.001, now + 0.065);
       crack.connect(bp);
       bp.connect(cg);
@@ -511,7 +574,7 @@ export class SoundEngine {
       filter.frequency.exponentialRampToValueAtTime(95, now + dur);
 
       const nGain = this.ctx.createGain();
-      nGain.gain.setValueAtTime(heavy ? 0.44 : 0.3, now);
+      nGain.gain.setValueAtTime(heavy ? 0.19 : 0.13, now);
       nGain.gain.exponentialRampToValueAtTime(0.001, now + dur);
 
       src.connect(filter);
@@ -527,7 +590,7 @@ export class SoundEngine {
     osc.type = 'sine';
     osc.frequency.setValueAtTime(heavy ? 152 : 190, now);
     osc.frequency.exponentialRampToValueAtTime(28, now + dur * 0.85);
-    oGain.gain.setValueAtTime(heavy ? 0.42 : 0.26, now);
+    oGain.gain.setValueAtTime(heavy ? 0.2 : 0.12, now);
     oGain.gain.exponentialRampToValueAtTime(0.001, now + dur * 0.9);
     osc.connect(oGain);
     this.routeOut(oGain, panX * 0.35, 0.14);
@@ -540,7 +603,7 @@ export class SoundEngine {
     ping.type = 'sine';
     ping.frequency.setValueAtTime(heavy ? 1318.51 : 1567.98, now + 0.02); // E6 / G6
     pg.gain.setValueAtTime(0.0001, now + 0.02);
-    pg.gain.linearRampToValueAtTime(heavy ? 0.068 : 0.052, now + 0.03);
+    pg.gain.linearRampToValueAtTime(heavy ? 0.038 : 0.03, now + 0.03);
     pg.gain.exponentialRampToValueAtTime(0.0008, now + 0.19);
     ping.connect(pg);
     this.routeOut(pg, panX, 0.25);
@@ -561,7 +624,7 @@ export class SoundEngine {
       osc.frequency.setValueAtTime(f, t0);
       osc.frequency.exponentialRampToValueAtTime(f * 1.18, t0 + 0.08);
       g.gain.setValueAtTime(0.0001, t0);
-      g.gain.linearRampToValueAtTime(0.072, t0 + 0.012);
+      g.gain.linearRampToValueAtTime(0.048, t0 + 0.012);
       g.gain.exponentialRampToValueAtTime(0.001, t0 + 0.13);
       osc.connect(g);
       this.routeOut(g, panX, 0.2);
@@ -589,7 +652,7 @@ export class SoundEngine {
 
       const gain = this.ctx.createGain();
       gain.gain.setValueAtTime(0.001, now);
-      gain.gain.linearRampToValueAtTime(0.14 / (i + 1), now + 0.05);
+      gain.gain.linearRampToValueAtTime(0.075 / (i + 1), now + 0.05);
       gain.gain.exponentialRampToValueAtTime(0.001, now + 0.65);
 
       osc.connect(filter);
@@ -608,7 +671,7 @@ export class SoundEngine {
       bp.frequency.exponentialRampToValueAtTime(2800, now + 0.38);
       const ag = this.ctx.createGain();
       ag.gain.setValueAtTime(0.001, now);
-      ag.gain.linearRampToValueAtTime(0.24, now + 0.08);
+      ag.gain.linearRampToValueAtTime(0.105, now + 0.08);
       ag.gain.exponentialRampToValueAtTime(0.001, now + 0.62);
       air.connect(bp);
       bp.connect(ag);
@@ -624,23 +687,20 @@ export class SoundEngine {
     this.playExplosion(true, 0);
     const now = this.ctx.currentTime;
 
-    // Brief concussion muffle sweep (makes impact feel genuinely physical)
-    if (this.masterFilter) {
-      this.masterFilter.frequency.cancelScheduledValues(now);
-      this.masterFilter.frequency.setValueAtTime(1400, now);
-      this.masterFilter.frequency.exponentialRampToValueAtTime(13800, now + 0.42);
-    }
-
-    // Dissonant low metallic buzz to distinguish danger sharply from rewards
+    // Low-passed impact cue: weight without globally muffling the music and ambience.
     const osc = this.ctx.createOscillator();
+    const filter = this.ctx.createBiquadFilter();
     const gain = this.ctx.createGain();
-    osc.type = 'square';
-    osc.frequency.setValueAtTime(176, now);
-    osc.frequency.linearRampToValueAtTime(72, now + 0.24);
-    gain.gain.setValueAtTime(0.14, now);
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(132, now);
+    osc.frequency.exponentialRampToValueAtTime(58, now + 0.24);
+    filter.type = 'lowpass';
+    filter.frequency.value = 260;
+    osc.connect(filter);
+    filter.connect(gain);
+    gain.gain.setValueAtTime(0.075, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.26);
-    osc.connect(gain);
-    this.routeOut(gain, 0, 0.2);
+    this.routeOut(gain, 0, 0.12);
     osc.start(now);
     osc.stop(now + 0.28);
   }
@@ -657,7 +717,7 @@ export class SoundEngine {
       const t0 = now + i * 0.085;
       osc.frequency.setValueAtTime(freq, t0);
       gain.gain.setValueAtTime(0.0001, t0);
-      gain.gain.linearRampToValueAtTime(0.11, t0 + 0.07);
+      gain.gain.linearRampToValueAtTime(0.075, t0 + 0.07);
       gain.gain.exponentialRampToValueAtTime(0.001, t0 + 1.25);
       osc.connect(gain);
       this.routeOut(gain, (i - 1.5) * 0.32, 0.48);
@@ -681,7 +741,7 @@ export class SoundEngine {
 
     const gain = this.ctx.createGain();
     gain.gain.setValueAtTime(0.001, now);
-    gain.gain.linearRampToValueAtTime(0.32, now + 0.07);
+    gain.gain.linearRampToValueAtTime(0.16, now + 0.07);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.38);
 
     src.connect(filter);
@@ -721,7 +781,7 @@ export class SoundEngine {
       const t0 = now + 0.04 + i * 0.035;
       osc.frequency.setValueAtTime(freq, t0);
       gain.gain.setValueAtTime(0.0001, t0);
-      gain.gain.linearRampToValueAtTime(0.11, t0 + 0.015);
+      gain.gain.linearRampToValueAtTime(0.07, t0 + 0.015);
       gain.gain.exponentialRampToValueAtTime(0.0008, t0 + 0.72);
       osc.connect(gain);
       this.routeOut(gain, (i - 2) * 0.22, 0.44);
@@ -742,7 +802,7 @@ export class SoundEngine {
       const t0 = now + i * 0.055;
       osc.frequency.setValueAtTime(freq, t0);
       gain.gain.setValueAtTime(0.001, t0);
-      gain.gain.linearRampToValueAtTime(0.11, t0 + 0.02);
+      gain.gain.linearRampToValueAtTime(0.07, t0 + 0.02);
       gain.gain.exponentialRampToValueAtTime(0.0008, t0 + 0.48);
       osc.connect(gain);
       this.routeOut(gain, (i - 2) * 0.18, 0.4);
@@ -769,7 +829,7 @@ export class SoundEngine {
     osc.type = 'sine';
     osc.frequency.setValueAtTime(freq, now);
     g.gain.setValueAtTime(0.0008, now);
-    g.gain.linearRampToValueAtTime(0.14, now + 0.008);
+    g.gain.linearRampToValueAtTime(0.095, now + 0.008);
     g.gain.exponentialRampToValueAtTime(0.0008, now + 0.24);
     osc.connect(g);
     this.routeOut(g, panX, 0.28);
@@ -782,7 +842,7 @@ export class SoundEngine {
     overtone.type = 'triangle';
     overtone.frequency.setValueAtTime(freq * 1.5, now + 0.022);
     og.gain.setValueAtTime(0.0008, now + 0.022);
-    og.gain.linearRampToValueAtTime(0.068, now + 0.03);
+    og.gain.linearRampToValueAtTime(0.036, now + 0.03);
     og.gain.exponentialRampToValueAtTime(0.0008, now + 0.21);
     overtone.connect(og);
     this.routeOut(og, panX, 0.34);
@@ -796,7 +856,7 @@ export class SoundEngine {
       spark.type = 'sine';
       spark.frequency.setValueAtTime(freq * 2, now + 0.04);
       sg.gain.setValueAtTime(0.0008, now + 0.04);
-      sg.gain.linearRampToValueAtTime(0.075, now + 0.05);
+      sg.gain.linearRampToValueAtTime(0.036, now + 0.05);
       sg.gain.exponentialRampToValueAtTime(0.0008, now + 0.36);
       spark.connect(sg);
       this.routeOut(sg, panX, 0.42);
@@ -817,7 +877,7 @@ export class SoundEngine {
       const t0 = now + i * 0.06;
       osc.frequency.setValueAtTime(freq, t0);
       gain.gain.setValueAtTime(0.001, t0);
-      gain.gain.linearRampToValueAtTime(0.15, t0 + 0.018);
+      gain.gain.linearRampToValueAtTime(0.085, t0 + 0.018);
       gain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.68);
       osc.connect(gain);
       this.routeOut(gain, (i - 2.5) * 0.18, 0.42);
@@ -838,7 +898,7 @@ export class SoundEngine {
       const t0 = now + i * 0.042;
       osc.frequency.setValueAtTime(freq, t0);
       gain.gain.setValueAtTime(0.001, t0);
-      gain.gain.linearRampToValueAtTime(0.14, t0 + 0.012);
+      gain.gain.linearRampToValueAtTime(0.075, t0 + 0.012);
       gain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.42);
       osc.connect(gain);
       this.routeOut(gain, (i - 1.5) * 0.2, 0.34);
@@ -856,7 +916,7 @@ export class SoundEngine {
     osc.type = 'sine';
     osc.frequency.setValueAtTime(1480, now);
     osc.frequency.exponentialRampToValueAtTime(760, now + 0.045);
-    g.gain.setValueAtTime(0.065, now);
+    g.gain.setValueAtTime(0.042, now);
     g.gain.exponentialRampToValueAtTime(0.001, now + 0.055);
     osc.connect(g);
     this.routeOut(g, 0, 0.14);
@@ -876,7 +936,7 @@ export class SoundEngine {
       const t0 = now + i * 0.055;
       osc.frequency.setValueAtTime(f, t0);
       g.gain.setValueAtTime(0.001, t0);
-      g.gain.linearRampToValueAtTime(0.075, t0 + 0.018);
+      g.gain.linearRampToValueAtTime(0.052, t0 + 0.018);
       g.gain.exponentialRampToValueAtTime(0.001, t0 + 0.26);
       osc.connect(g);
       this.routeOut(g, i === 0 ? -0.25 : 0.25, 0.3);

@@ -470,6 +470,11 @@ export const GameHud: React.FC<GameHudProps> = ({
             aria-label="Fire cannons"
             onPointerDown={(e) => {
               e.stopPropagation();
+              try {
+                e.currentTarget.setPointerCapture(e.pointerId);
+              } catch {
+                // Pointer capture can be unavailable in embedded webviews.
+              }
               setFiringPressed(true);
               onTouchFire(true);
             }}
@@ -482,6 +487,10 @@ export const GameHud: React.FC<GameHudProps> = ({
               setFiringPressed(false);
               onTouchFire(false);
             }}
+            onLostPointerCapture={() => {
+              setFiringPressed(false);
+              onTouchFire(false);
+            }>
             className="pointer-events-auto relative flex h-14.5 w-17.5 sm:h-17.5 sm:w-22.5 flex-col items-center justify-center overflow-hidden rounded-2xl border-[1.5px] transition-all hover:brightness-115 active:scale-92"
             style={{
               borderColor: firingPressed || snap.firingActive ? '#fff7d4' : `${snap.boltHex}cc`,

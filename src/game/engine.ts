@@ -995,12 +995,7 @@ export class SunbreakEngine {
     if (fromGesture) {
       this.sound.unlock();
     }
-    this.keysHeld.clear();
-    this.fireBuffered = false;
-    this.overdriveBuffered = false;
-    this.touchFiring = false;
-    this.touchSteerX = 0;
-    this.touchSteerY = 0;
+    this.releaseAllControls();
 
     this.player = createInitialPlayerState();
     const maxH = getEffectiveMaxHull(this.progress);
@@ -1050,7 +1045,7 @@ export class SunbreakEngine {
 
   public togglePause(): void {
     if (this.phase === 'playing') {
-      this.keysHeld.clear();
+      this.releaseAllControls();
       this.sound.updateEngine(false, 0, false);
       this.setPhase('paused');
     } else if (this.phase === 'paused') {
@@ -1060,7 +1055,7 @@ export class SunbreakEngine {
   }
 
   public returnToTitle(): void {
-    this.keysHeld.clear();
+    this.releaseAllControls();
     this.sound.updateEngine(false, 0, false);
     this.trailLineL.visible = true;
     this.trailLineR.visible = true;
@@ -1200,6 +1195,13 @@ export class SunbreakEngine {
       return;
     }
 
+    const target = e.target;
+    const interactiveTarget =
+      target instanceof HTMLElement &&
+      (target.isContentEditable ||
+        target.closest('button, input, select, textarea, [role="button"], [role="slider"]') !== null);
+    if (interactiveTarget && code !== 'Escape' && code !== 'KeyP' && code !== 'KeyM') return;
+
     if (code === 'Escape' || code === 'KeyP') {
       this.togglePause();
       return;
@@ -1243,16 +1245,24 @@ export class SunbreakEngine {
     this.keysHeld.delete(e.code);
   };
 
-  private handleBlur = (): void => {
+  private releaseAllControls(): void {
     this.keysHeld.clear();
+    this.fireBuffered = false;
+    this.overdriveBuffered = false;
     this.touchFiring = false;
     this.touchSteerX = 0;
     this.touchSteerY = 0;
+    this.touchActiveId = null;
+  }
+
+  private handleBlur = (): void => {
+    this.releaseAllControls();
   };
 
   private handleVisibility = (): void => {
     if (document.hidden) {
       this.handleBlur();
+      if (this.phase === 'playing') this.togglePause();
     }
   };
 
@@ -1263,9 +1273,15 @@ export class SunbreakEngine {
       this.touchFiring = true;
       this.fireBuffered = true;
     } else if (e.pointerType === 'touch') {
+      if (this.touchActiveId !== null) return;
       this.touchActiveId = e.pointerId;
       this.touchOriginX = e.clientX;
       this.touchOriginY = e.clientY;
+      try {
+        this.renderer.domElement.setPointerCapture(e.pointerId);
+      } catch {
+        // Pointer capture is unavailable in some embedded browsers.
+      }
     }
   };
 
